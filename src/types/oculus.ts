@@ -235,6 +235,10 @@ export interface WorkoutTelemetry {
   route_points: Array<{ x: number; y: number; elev: number }>;
   sleep_overlay_hours: number;
   safety_beacon_active: boolean;
+  photo_url?: string;
+  gps_coords?: Array<{ lat: number; lng: number; elev?: number; timestamp?: number }>;
+  gps_label?: string;
+  calories_kcal?: number;
 }
 
 export interface StrengthExercise {

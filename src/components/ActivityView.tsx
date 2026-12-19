@@ -9,6 +9,7 @@ import {
   Moon,
   Play,
   Radio,
+  Share2,
   Shield,
   Timer,
   TrendingUp,
@@ -32,6 +33,7 @@ import {
 import { BentoWatermark, ConcentricTripleRings } from './SunlitGraphics';
 import { LiveRunPanel } from './LiveRunPanel';
 import { StrengthConsolePanel } from './StrengthConsolePanel';
+import { ShareRunCardModal } from './ShareRunCardModal';
 import { buildGpxExport, WEARABLE_BRIDGES } from '../services/nativeBridges';
 
 type ActivityTab = 'overview' | 'live' | 'routes' | 'strength';
@@ -73,6 +75,7 @@ export function ActivityView() {
   const [routeFavs, setRouteFavs] = useState<Record<string, boolean>>(() => loadRouteFavs());
   const [exercises, setExercises] = useState<StrengthExercise[]>(INITIAL_STRENGTH_EXERCISES);
   const [toast, setToast] = useState<string | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
 
   const w = workouts.find((item) => item.workout_id === selectedWorkoutId) || workouts[0];
   const bridge = WEARABLE_BRIDGES[selectedBridgeIdx];
@@ -81,7 +84,13 @@ export function ActivityView() {
     try {
       window.localStorage.setItem(WORKOUTS_STORAGE_KEY, JSON.stringify(workouts.slice(0, 12)));
     } catch {
-      // ignore storage errors
+      // If a captured base64 photo exceeds localStorage quota, persist workouts without photo blobs
+      try {
+        const light = workouts.slice(0, 12).map(({ photo_url: _p, ...rest }) => rest);
+        window.localStorage.setItem(WORKOUTS_STORAGE_KEY, JSON.stringify(light));
+      } catch {
+        // ignore storage errors
+      }
     }
   }, [workouts]);
 
@@ -119,7 +128,14 @@ export function ActivityView() {
     setWorkouts((prev) => [saved, ...prev]);
     setSelectedWorkoutId(saved.workout_id);
     setSubTab('overview');
-    showToast(`Saved ${saved.title} (${saved.distance_km.toFixed(2)} km).`);
+    setShareModalOpen(true);
+    showToast(`Saved ${saved.title} (${saved.distance_km.toFixed(2)} km). Ready to share!`);
+  };
+
+  const handleUpdateWorkoutPhoto = (workoutId: string, photoUrl: string | undefined) => {
+    setWorkouts((prev) =>
+      prev.map((item) => (item.workout_id === workoutId ? { ...item, photo_url: photoUrl } : item))
+    );
   };
 
   const handleSaveStrengthSession = (volumeKg: number, setsDone: number) => {
@@ -483,6 +499,13 @@ export function ActivityView() {
                   >
                     <Download className="h-3.5 w-3.5" /> GPX
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setShareModalOpen(true)}
+                    className="flex items-center gap-1.5 rounded-full bg-[#FC4C02] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-92"
+                  >
+                    <Share2 className="h-3.5 w-3.5" /> Share Card
+                  </button>
                 </div>
               </div>
 
@@ -658,6 +681,13 @@ export function ActivityView() {
           </div>
         </>
       )}
+
+      <ShareRunCardModal
+        open={shareModalOpen}
+        workout={w}
+        onClose={() => setShareModalOpen(false)}
+        onUpdatePhoto={handleUpdateWorkoutPhoto}
+      />
     </div>
   );
 }

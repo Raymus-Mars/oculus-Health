@@ -747,6 +747,92 @@ app.post('/api/triage-token/:tokenId/revoke', (req: Request, res: Response) => {
 });
 
 // ------------------------------------------------------------------
+// 6. Personalized Meal Story Card Quote Generator
+// ------------------------------------------------------------------
+app.post('/api/meal-quote', async (req: Request, res: Response) => {
+  try {
+    const { dishName, calories, proteinG, carbsG, fiberG, sodiumMg, tone, mealTag } = req.body || {};
+    const safeDish = typeof dishName === 'string' ? dishName.slice(0, 120) : 'balanced meal';
+    const safeTone = tone === 'Playful' || tone === 'Minimal' ? tone : 'Uplifting';
+    const safeTag = typeof mealTag === 'string' ? mealTag.slice(0, 40) : 'general';
+
+    const prompt = `Write one short, encouraging, italic-ready caption quote (max 14 words, no hashtags, no emojis, no quotation marks, never give medical diagnoses) for a shareable meal photo card.
+Meal: ${safeDish}
+Tag: ${safeTag}
+Tone: ${safeTone}
+Nutrients: ${Number(calories) || 0} kcal, ${Number(proteinG) || 0}g protein, ${Number(carbsG) || 0}g carbs, ${Number(fiberG) || 0}g fiber, ${Number(sodiumMg) || 0}mg sodium.
+Celebrate consistency, nourishment, mindful portions, or protein/fiber effort naturally.`;
+
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      input: prompt,
+      store: false,
+      response_format: {
+        type: 'json',
+        schema: {
+          type: 'object',
+          properties: {
+            quote: { type: 'string' },
+          },
+          required: ['quote'],
+        },
+      },
+    });
+
+    const parsed = extractJsonOrThrow(interaction.output_text);
+    const quote = typeof parsed.quote === 'string' ? parsed.quote.replace(/^["']|["']$/g, '').trim().slice(0, 140) : '';
+    if (!quote) throw new Error('Empty quote');
+    res.json({ quote });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to generate quote.';
+    res.status(500).json({ error: message });
+  }
+});
+
+// ------------------------------------------------------------------
+// 7. Personalized Run Story Card Quote Generator
+// ------------------------------------------------------------------
+app.post('/api/run-quote', async (req: Request, res: Response) => {
+  try {
+    const { title, distanceKm, pace, duration, elevGainM, tone, runTag } = req.body || {};
+    const safeTitle = typeof title === 'string' ? title.slice(0, 120) : 'outdoor run';
+    const safeTone = tone === 'Playful' || tone === 'Minimal' ? tone : 'Uplifting';
+    const safeTag = typeof runTag === 'string' ? runTag.slice(0, 40) : 'streak';
+
+    const prompt = `Write one short, encouraging, italic-ready caption quote (max 14 words, no hashtags, no emojis, no quotation marks) for a shareable running status photo card.
+Workout: ${safeTitle}
+Tag: ${safeTag}
+Tone: ${safeTone}
+Stats: ${Number(distanceKm) || 0} km in ${String(duration || '0:00')}, pace ${String(pace || '—')}, elevation +${Number(elevGainM) || 0}m.
+Celebrate grit, consistency, fresh air, or pacing naturally.`;
+
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      input: prompt,
+      store: false,
+      response_format: {
+        type: 'json',
+        schema: {
+          type: 'object',
+          properties: {
+            quote: { type: 'string' },
+          },
+          required: ['quote'],
+        },
+      },
+    });
+
+    const parsed = extractJsonOrThrow(interaction.output_text);
+    const quote = typeof parsed.quote === 'string' ? parsed.quote.replace(/^["']|["']$/g, '').trim().slice(0, 140) : '';
+    if (!quote) throw new Error('Empty quote');
+    res.json({ quote });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to generate run quote.';
+    res.status(500).json({ error: message });
+  }
+});
+
+// ------------------------------------------------------------------
 // Vite Dev Middleware (dev) or Static Dist (prod)
 // ------------------------------------------------------------------
 async function startServer() {

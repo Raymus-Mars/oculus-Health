@@ -31,6 +31,53 @@ function formatPace(secPerKm: number): string {
   return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`;
 }
 
+interface GpsCoord {
+  lat: number;
+  lng: number;
+  elev?: number;
+  timestamp?: number;
+}
+
+function haversineKm(a: GpsCoord, b: GpsCoord): number {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const lat1 = (a.lat * Math.PI) / 180;
+  const lat2 = (b.lat * Math.PI) / 180;
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h = sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function formatCoords(lat: number, lng: number): string {
+  const latDir = lat >= 0 ? 'N' : 'S';
+  const lngDir = lng >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(4)}° ${latDir}, ${Math.abs(lng).toFixed(4)}° ${lngDir}`;
+}
+
+function projectGpsToRoutePoints(coords: GpsCoord[]): Array<{ x: number; y: number; elev: number }> {
+  if (coords.length < 2) return [];
+  const lats = coords.map((c) => c.lat);
+  const lngs = coords.map((c) => c.lng);
+  const minLat = Math.min(...lats);
+  const maxLat = Math.max(...lats);
+  const minLng = Math.min(...lngs);
+  const maxLng = Math.max(...lngs);
+  const latSpan = Math.max(maxLat - minLat, 0.0005);
+  const lngSpan = Math.max(maxLng - minLng, 0.0005);
+  const padX = 34;
+  const padY = 30;
+  const innerW = 340 - padX * 2;
+  const innerH = 185 - padY * 2;
+
+  return coords.map((c) => ({
+    x: Number((padX + ((c.lng - minLng) / lngSpan) * innerW).toFixed(1)),
+    y: Number((padY + innerH - ((c.lat - minLat) / latSpan) * innerH).toFixed(1)),
+    elev: Math.round(c.elev ?? 8),
+  }));
+}
+
 interface LiveRunPanelProps {
   preselectedRoute: SavedWorkoutRoute;
   beaconActive: boolean;
@@ -52,17 +99,60 @@ export function LiveRunPanel({
   const [hrBpm, setHrBpm] = useState(118);
   const [cadence, setCadence] = useState(170);
   const [laps, setLaps] = useState<WorkoutSplit[]>([]);
-  const [gpsStatus, setGpsStatus] = useState<'ready' | 'live' | 'sim'>('ready');
+  const [gpsStatus, setGpsStatus] = useState<'ready' | 'searching' | 'live' | 'sim' | 'denied'>('ready');
+  const [gpsAccuracyM, setGpsAccuracyM] = useState<number | null>(null);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsCoords, setGpsCoords] = useState<GpsCoord[]>([]);
+  const [currentCoord, setCurrentCoord] = useState<GpsCoord | null>(null);
   const [copiedBeacon, setCopiedBeacon] = useState(false);
 
   const watchIdRef = useRef<number | null>(null);
   const lastLapDistRef = useRef(0);
   const lastLapSecRef = useRef(0);
+  const lastGpsFixRef = useRef<GpsCoord | null>(null);
+  const realGpsMovedAtRef = useRef<number>(0);
+  const elevGainRef = useRef(0);
 
   useEffect(() => {
     setRoute(preselectedRoute);
     setSport(preselectedRoute.sport);
   }, [preselectedRoute]);
+
+  const requestGpsLock = () => {
+    setGpsError(null);
+    if (!('geolocation' in navigator)) {
+      setGpsStatus('sim');
+      setGpsError('Geolocation is not supported in this browser; using demo route pace.');
+      return;
+    }
+    setGpsStatus('searching');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const fix: GpsCoord = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          elev: typeof pos.coords.altitude === 'number' ? pos.coords.altitude : 8,
+          timestamp: pos.timestamp,
+        };
+        setCurrentCoord(fix);
+        setGpsAccuracyM(Math.round(pos.coords.accuracy));
+        setGpsStatus('live');
+        if (running) {
+          lastGpsFixRef.current = fix;
+          setGpsCoords((prev) => (prev.length === 0 ? [fix] : prev));
+        }
+      },
+      (err) => {
+        setGpsStatus(err.code === err.PERMISSION_DENIED ? 'denied' : 'sim');
+        setGpsError(
+          err.code === err.PERMISSION_DENIED
+            ? 'GPS permission blocked. Allow location access in your browser bar to record a real trace.'
+            : 'Weak GPS signal indoors. Demo route pace remains ready.'
+        );
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+    );
+  };
 
   useEffect(() => {
     if (!running) {
@@ -73,12 +163,44 @@ export function LiveRunPanel({
       return;
     }
 
-    // Attempt browser geolocation cleanly; fall back to simulated outdoor telemetry if blocked/unavailable
     if ('geolocation' in navigator) {
+      setGpsStatus((prev) => (prev === 'live' ? 'live' : 'searching'));
       watchIdRef.current = navigator.geolocation.watchPosition(
-        () => setGpsStatus('live'),
-        () => setGpsStatus('sim'),
-        { enableHighAccuracy: true, maximumAge: 5000, timeout: 4000 }
+        (pos) => {
+          const fix: GpsCoord = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            elev: typeof pos.coords.altitude === 'number' ? pos.coords.altitude : 8,
+            timestamp: pos.timestamp,
+          };
+          setCurrentCoord(fix);
+          setGpsAccuracyM(Math.round(pos.coords.accuracy));
+          setGpsStatus('live');
+          setGpsError(null);
+
+          const prev = lastGpsFixRef.current;
+          if (!prev) {
+            lastGpsFixRef.current = fix;
+            setGpsCoords([fix]);
+            return;
+          }
+
+          const deltaKm = haversineKm(prev, fix);
+          // Filter GPS jitter (< 3m) and unrealistic teleports (> 250m per update)
+          if (deltaKm >= 0.003 && deltaKm <= 0.25) {
+            lastGpsFixRef.current = fix;
+            realGpsMovedAtRef.current = Date.now();
+            setDistanceKm((d) => d + deltaKm);
+            if (typeof fix.elev === 'number' && typeof prev.elev === 'number' && fix.elev > prev.elev) {
+              elevGainRef.current += fix.elev - prev.elev;
+            }
+            setGpsCoords((arr) => (arr.length > 600 ? [...arr.slice(-599), fix] : [...arr, fix]));
+          }
+        },
+        (err) => {
+          setGpsStatus((prev) => (prev === 'live' ? 'live' : err.code === err.PERMISSION_DENIED ? 'denied' : 'sim'));
+        },
+        { enableHighAccuracy: true, maximumAge: 3000, timeout: 8000 }
       );
     } else {
       setGpsStatus('sim');
@@ -89,10 +211,11 @@ export function LiveRunPanel({
 
     const id = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
-      setDistanceKm((prev) => {
-        const next = prev + speedKmPerSec * (0.94 + Math.random() * 0.14);
-        return next;
-      });
+      // Use simulated outdoor pace only if real GPS hasn't delivered a movement delta in the last 6s
+      const gpsMovingRecently = Date.now() - realGpsMovedAtRef.current < 6000;
+      if (!gpsMovingRecently) {
+        setDistanceKm((prev) => prev + speedKmPerSec * (0.94 + Math.random() * 0.14));
+      }
       setHrBpm((prev) => {
         const target = sport === 'ride' ? 148 : sport === 'walk' ? 116 : 156;
         return Math.round(prev + (target - prev) * 0.12 + (Math.random() - 0.5) * 4);
@@ -114,6 +237,12 @@ export function LiveRunPanel({
       }
     };
   }, [running, sport]);
+
+  const liveProjectedPoints = projectGpsToRoutePoints(gpsCoords);
+  const displayedRoutePoints = liveProjectedPoints.length >= 2 ? liveProjectedPoints : route.points;
+  const displayedCoordsLabel = currentCoord
+    ? `${formatCoords(currentCoord.lat, currentCoord.lng)}${gpsAccuracyM !== null ? ` · ±${gpsAccuracyM}m` : ''}`
+    : route.coordsLabel;
 
   const currentPaceSec =
     distanceKm > 0.02
@@ -158,17 +287,20 @@ export function LiveRunPanel({
               pace_per_km: formatPace(avgPaceSec),
               pace_sec: avgPaceSec,
               avg_hr: hrBpm,
-              elev_delta_m: Math.round(route.elevationGainM * 0.4),
+              elev_delta_m: Math.round(elevGainRef.current || route.elevationGainM * 0.4),
               cadence_spm: cadence,
             },
           ];
 
+    const kcalEst = Math.round(finalDist * (sport === 'ride' ? 32 : sport === 'walk' ? 52 : 68));
     const saved: WorkoutTelemetry = {
       workout_id: `wk_live_${Date.now()}`,
       profile_id: 'adaeze',
       sport: sport === 'ride' ? 'ride' : 'run',
-      title: `${sport === 'ride' ? 'Live Ride' : sport === 'walk' ? 'Recovery Walk' : 'Live Run'} — ${route.name.split(' ')[0]}`,
-      route_name: route.name,
+      title: `${sport === 'ride' ? 'Live Ride' : sport === 'walk' ? 'Recovery Walk' : 'Live Run'} — ${
+        liveProjectedPoints.length >= 2 ? 'GPS Trace' : route.name.split(' ')[0]
+      }`,
+      route_name: liveProjectedPoints.length >= 2 ? 'Live GPS Route' : route.name,
       recorded_at: new Date().toISOString(),
       distance_km: finalDist,
       moving_time_sec: finalTime,
@@ -176,12 +308,15 @@ export function LiveRunPanel({
       avg_pace_per_km: formatPace(avgPaceSec),
       avg_hr_bpm: hrBpm,
       max_hr_bpm: Math.min(194, hrBpm + 11),
-      elevation_gain_m: Math.max(4, Math.round(route.elevationGainM * Math.max(0.1, progressPct))),
+      elevation_gain_m: Math.max(4, Math.round(elevGainRef.current || route.elevationGainM * Math.max(0.1, progressPct))),
       avg_cadence_spm: cadence,
       relative_effort: Math.max(18, Math.round(finalTime / 35)),
       vo2_max_estimate: 47.4,
       recovery_readiness_pct: 79,
-      pr_badges: finalDist >= 5 ? ['Fresh Live Finish'] : ['Streak Kept'],
+      pr_badges: [
+        ...(finalDist >= 5 ? ['Fresh Live Finish'] : ['Streak Kept']),
+        ...(gpsCoords.length >= 2 ? ['Real GPS Trace'] : []),
+      ],
       hr_zones: [
         { zone: 'Z1 Recovery', range: '< 128 bpm', pct: 12, minutes: 1, color: '#64748B' },
         { zone: 'Z2 Aerobic Base', range: '128–146 bpm', pct: 34, minutes: 2, color: '#129A4E' },
@@ -189,18 +324,24 @@ export function LiveRunPanel({
         { zone: 'Z4 Threshold', range: '162–173 bpm', pct: 16, minutes: 1, color: '#FF8A2B' },
       ],
       splits: generatedSplits,
-      route_points: route.points,
+      route_points: displayedRoutePoints,
       sleep_overlay_hours: 7.3,
       safety_beacon_active: beaconActive,
+      gps_coords: gpsCoords.length > 0 ? gpsCoords : currentCoord ? [currentCoord] : undefined,
+      gps_label: displayedCoordsLabel,
+      calories_kcal: kcalEst,
     };
 
     onFinishWorkout(saved);
     setElapsedSec(0);
     setDistanceKm(0);
     setLaps([]);
+    setGpsCoords([]);
     lastLapDistRef.current = 0;
     lastLapSecRef.current = 0;
-    setGpsStatus('ready');
+    lastGpsFixRef.current = null;
+    elevGainRef.current = 0;
+    setGpsStatus(currentCoord ? 'live' : 'ready');
   };
 
   const copyBeaconUrl = async () => {
@@ -233,15 +374,33 @@ export function LiveRunPanel({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-3 py-1 text-[11px] font-bold text-[#129A4E]">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={requestGpsLock}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                gpsStatus === 'live'
+                  ? 'bg-[#ECFDF5] text-[#129A4E]'
+                  : gpsStatus === 'denied'
+                  ? 'bg-[#FEF2F2] text-[#DC2626]'
+                  : gpsStatus === 'searching'
+                  ? 'bg-[#FFF7ED] text-[#D9680B]'
+                  : 'bg-[#EEF6FC] text-[#2563EB] hover:bg-[#DBEAFE]'
+              }`}
+            >
               <MapPin className="h-3.5 w-3.5" />
               {gpsStatus === 'live'
-                ? 'GPS Locked'
+                ? gpsCoords.length >= 2
+                  ? `GPS Locked (${gpsCoords.length} pts)`
+                  : `GPS Locked${gpsAccuracyM !== null ? ` ±${gpsAccuracyM}m` : ''}`
+                : gpsStatus === 'searching'
+                ? 'Locking GPS...'
+                : gpsStatus === 'denied'
+                ? 'Enable GPS'
                 : gpsStatus === 'sim'
-                ? 'Demo GPS Active'
-                : 'GPS Ready'}
-            </span>
+                ? 'Retry GPS (Demo)'
+                : 'Enable GPS'}
+            </button>
             <button
               type="button"
               onClick={onToggleBeacon}
@@ -255,13 +414,19 @@ export function LiveRunPanel({
           </div>
         </div>
 
+        {gpsError && (
+          <div className="rounded-xl border border-[#FED7AA] bg-[#FFF7ED] px-3.5 py-2 text-[11px] font-semibold text-[#B45309]">
+            {gpsError}
+          </div>
+        )}
+
         <RunRouteMap
-          points={route.points}
+          points={displayedRoutePoints}
           activeKm={null}
-          totalKm={route.distanceKm}
+          totalKm={Math.max(route.distanceKm, distanceKm)}
           colorMode={sport === 'ride' ? 'elev' : 'pace'}
-          coordsLabel={route.coordsLabel}
-          progressPct={progressPct}
+          coordsLabel={displayedCoordsLabel}
+          progressPct={liveProjectedPoints.length >= 2 ? 1 : progressPct}
         />
 
         {/* Sunlit numeric cockpit */}

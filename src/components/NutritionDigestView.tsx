@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Mail, Sparkles } from 'lucide-react';
+import { Mail, Share2, Sparkles } from 'lucide-react';
 import { ASSET_PATHS, NUTRITION_DIGEST_BY_WINDOW } from '../data/seedData';
 import type { MealLog } from '../types/oculus';
 import { NutritionTrendChart } from './Charts';
+import { ShareMealCardModal } from './ShareMealCardModal';
 
 interface NutritionDigestViewProps {
   meals: MealLog[];
@@ -17,6 +18,7 @@ export function NutritionDigestView({
 }: NutritionDigestViewProps) {
   const [windowDays, setWindowDays] = useState<7 | 14 | 30>(14);
   const [showEmail, setShowEmail] = useState(false);
+  const [shareMeal, setShareMeal] = useState<MealLog | null>(null);
 
   const digest = NUTRITION_DIGEST_BY_WINDOW[windowDays];
   const latestMeal = meals[0];
@@ -174,8 +176,15 @@ export function NutritionDigestView({
               ))}
               <button
                 type="button"
+                onClick={() => setShareMeal(latestMeal)}
+                className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-[#14181F] px-4 py-1.5 text-xs font-bold text-white"
+              >
+                <Share2 className="h-3.5 w-3.5 text-[#FC4C02]" /> Share / Download Card
+              </button>
+              <button
+                type="button"
                 onClick={onScanMeal}
-                className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-[#129A4E] px-4 py-1.5 text-xs font-bold text-white"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#129A4E] px-4 py-1.5 text-xs font-bold text-white"
               >
                 <Sparkles className="h-3.5 w-3.5" /> Snap another meal
               </button>
@@ -184,7 +193,52 @@ export function NutritionDigestView({
         </section>
       )}
 
+      {/* Diet History Feed — Share any previously logged meal */}
+      {meals.length > 1 && (
+        <section className="bento-card space-y-3 rounded-[24px] p-5">
+          <h2 className="text-base font-bold text-[#111827]">Logged Meals History</h2>
+          <div className="divide-y divide-[#EEF1F5]">
+            {meals.map((m) => (
+              <div key={m.meal_id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                <div className="flex min-w-0 items-center gap-3">
+                  <img
+                    src={m.image_url || ASSET_PATHS.jollofMeal}
+                    alt={m.dish_name}
+                    referrerPolicy="no-referrer"
+                    className="h-11 w-11 shrink-0 rounded-xl object-cover"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-[#111827]">{m.dish_name}</p>
+                    <p className="tabular-nums text-xs text-[#6B7280]">
+                      {Math.round(m.macros.calories_kcal * (m.portion_multiplier || 1))} kcal ·{' '}
+                      {Math.round(m.macros.protein_g * (m.portion_multiplier || 1))}g P ·{' '}
+                      {Math.round(m.micronutrients.sodiumMg * (m.portion_multiplier || 1))}mg Na
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShareMeal(m)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-white px-3.5 py-1.5 text-xs font-bold text-[#111827] hover:bg-[#F9FAFB]"
+                >
+                  <Share2 className="h-3.5 w-3.5 text-[#FC4C02]" /> Share Card
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <p className="text-center text-[11px] text-[#6B7280]">{digest.disclaimer}</p>
+
+      {shareMeal && (
+        <ShareMealCardModal
+          open={Boolean(shareMeal)}
+          meal={shareMeal}
+          allMeals={meals}
+          onClose={() => setShareMeal(null)}
+        />
+      )}
     </div>
   );
 }

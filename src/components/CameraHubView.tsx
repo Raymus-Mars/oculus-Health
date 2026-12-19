@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
-import { AlertTriangle, Camera, CheckCircle2, FileText, Upload } from 'lucide-react';
-import { ASSET_PATHS, LAB_BIOMARKERS } from '../data/seedData';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Camera, CheckCircle2, FileText, RefreshCw, Share2, Upload, X } from 'lucide-react';
+import { ASSET_PATHS, INITIAL_MEALS, LAB_BIOMARKERS } from '../data/seedData';
 import type { LabBiomarker, LifeStageMode, MealLog, PrescriptionEntry } from '../types/oculus';
 import { BiomarkerSparkline } from './Charts';
+import { ShareMealCardModal } from './ShareMealCardModal';
 
 export type CameraMode = 'meal' | 'rx' | 'lab' | 'symptom';
 
@@ -55,13 +56,123 @@ export function CameraHubView({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [mealResult, setMealResult] = useState<MealLog | null>(null);
+  const [shareMeal, setShareMeal] = useState<MealLog | null>(null);
   const [rxResults, setRxResults] = useState<PrescriptionEntry[]>([]);
   const [rxConfirmedMap, setRxConfirmedMap] = useState<Record<string, boolean>>({});
   const [labResults, setLabResults] = useState<LabBiomarker[]>(LAB_BIOMARKERS);
 
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const nativeCaptureRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+    setCameraStarting(false);
+  }, []);
+
+  const startCamera = useCallback(
+    async (requestedFacing: 'environment' | 'user' = facingMode) => {
+      setError(null);
+      setSuccessMsg(null);
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        // Fall back to mobile native camera input if getUserMedia is unavailable
+        nativeCaptureRef.current?.click();
+        return;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+      setCameraStarting(true);
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: requestedFacing },
+            width: { ideal: 1280 },
+            height: { ideal: 960 },
+          },
+          audio: false,
+        });
+        streamRef.current = stream;
+        setFacingMode(requestedFacing);
+        setCameraActive(true);
+      } catch (err) {
+        const name = (err as { name?: string })?.name || '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          setError('Camera permission denied. Allow camera access in your browser, or use Upload.');
+        } else {
+          setError('No live camera available here. You can still upload a photo or use your phone camera.');
+        }
+        setCameraActive(false);
+      } finally {
+        setCameraStarting(false);
+      }
+    },
+    [facingMode]
+  );
+
+  // Attach MediaStream once the <video> mounts
+  useEffect(() => {
+    if (cameraActive && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      void videoRef.current.play().catch(() => {});
+    }
+  }, [cameraActive]);
+
+  // Always stop camera tracks on unmount so hardware indicator turns off
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+    };
+  }, []);
+
+  const capturePhoto = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    if (facingMode === 'user') {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    setUploadedDataUrl(dataUrl);
+    setPreviewUrl(dataUrl);
+    setError(null);
+    stopCamera();
+    setSuccessMsg(
+      mode === 'meal'
+        ? 'Photo captured! Tap "Analyze & Log Meal" or open "Share / Download Card" after scanning.'
+        : 'Photo captured! Ready to analyze.'
+    );
+  };
+
+  const flipCamera = () => {
+    const nextFacing = facingMode === 'environment' ? 'user' : 'environment';
+    void startCamera(nextFacing);
+  };
 
   const switchMode = (next: CameraMode) => {
+    stopCamera();
     setMode(next);
     setError(null);
     setSuccessMsg(null);
@@ -169,38 +280,98 @@ export function CameraHubView({
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         {/* Clean Bright Camera Viewfinder with Bottom Pill Mode Selector */}
         <section className="bento-card space-y-4 rounded-[24px] p-4 sm:p-5 xl:col-span-6">
-          <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[20px] bg-[#F3F4F6]">
-            <img
-              src={previewUrl}
-              alt={`${mode} capture preview`}
-              referrerPolicy="no-referrer"
-              className="h-full w-full object-cover"
-            />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/55 to-transparent" />
-            {/* Bottom rounded white mode-selector pills overlaid cleanly */}
-            <div className="absolute inset-x-0 bottom-3 flex justify-center px-3">
-              <div className="flex items-center gap-1 rounded-full bg-white/95 p-1 shadow-lg backdrop-blur-md">
-                {(
-                  [
-                    { id: 'meal', label: 'Meal' },
-                    { id: 'rx', label: 'Rx' },
-                    { id: 'lab', label: 'Lab' },
-                    { id: 'symptom', label: 'Symptom' },
-                  ] as const
-                ).map((tab) => (
+          <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[20px] bg-[#14181F]">
+            {cameraActive ? (
+              <>
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className={`h-full w-full object-cover ${facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
+                />
+                {/* Top camera controls */}
+                <div className="absolute inset-x-0 top-3 flex items-center justify-between px-3">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-black/55 px-3 py-1 text-[11px] font-bold text-white backdrop-blur-md">
+                    <span className="h-2 w-2 rounded-full bg-[#EF4444]" /> Live {mode} camera
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={flipCamera}
+                      aria-label="Switch front or rear camera"
+                      className="flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md hover:bg-black/75"
+                    >
+                      <RefreshCw className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      aria-label="Close live camera"
+                      className="flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md hover:bg-black/75"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                {/* Center-bottom tactile shutter button */}
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/65 to-transparent" />
+                <div className="absolute inset-x-0 bottom-4 flex justify-center">
                   <button
-                    key={tab.id}
                     type="button"
-                    onClick={() => switchMode(tab.id)}
-                    className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
-                      mode === tab.id ? 'bg-[#14181F] text-white' : 'text-[#4B5563] hover:text-[#111827]'
-                    }`}
+                    onClick={capturePhoto}
+                    aria-label="Take photo"
+                    className="flex h-16 w-16 items-center justify-center rounded-full border-4 border-white bg-white/25 shadow-xl backdrop-blur-sm transition-transform active:scale-90"
                   >
-                    {tab.label}
+                    <span className="h-12 w-12 rounded-full bg-white" />
                   </button>
-                ))}
-              </div>
-            </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <img
+                  src={previewUrl}
+                  alt={`${mode} capture preview`}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/55 to-transparent" />
+                {/* Quick live camera button in top-right corner */}
+                <button
+                  type="button"
+                  disabled={cameraStarting}
+                  onClick={() => void startCamera(facingMode)}
+                  className="absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-white/92 px-3 py-1.5 text-xs font-bold text-[#111827] shadow-md backdrop-blur-md transition-opacity hover:bg-white disabled:opacity-60"
+                >
+                  <Camera className="h-3.5 w-3.5 text-[#129A4E]" />
+                  {cameraStarting ? 'Opening...' : 'Take Photo'}
+                </button>
+                {/* Bottom rounded white mode-selector pills overlaid cleanly */}
+                <div className="absolute inset-x-0 bottom-3 flex justify-center px-3">
+                  <div className="flex items-center gap-1 rounded-full bg-white/95 p-1 shadow-lg backdrop-blur-md">
+                    {(
+                      [
+                        { id: 'meal', label: 'Meal' },
+                        { id: 'rx', label: 'Rx' },
+                        { id: 'lab', label: 'Lab' },
+                        { id: 'symptom', label: 'Symptom' },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => switchMode(tab.id)}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                          mode === tab.id ? 'bg-[#14181F] text-white' : 'text-[#4B5563] hover:text-[#111827]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           <textarea
@@ -218,13 +389,21 @@ export function CameraHubView({
             onChange={handleFileChange}
             className="hidden"
           />
+          <input
+            ref={nativeCaptureRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleFileChange}
+            className="hidden"
+          />
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={runAnalysis}
-              disabled={loading}
-              className="flex flex-1 items-center justify-center gap-2 rounded-full bg-[#129A4E] px-5 py-3 text-sm font-bold text-white transition-opacity hover:opacity-92 disabled:opacity-50"
+              disabled={loading || cameraActive}
+              className="flex flex-1 min-w-[160px] items-center justify-center gap-2 rounded-full bg-[#129A4E] px-5 py-3 text-sm font-bold text-white transition-opacity hover:opacity-92 disabled:opacity-50"
             >
               <Camera className="h-4 w-4" />
               {loading
@@ -236,6 +415,19 @@ export function CameraHubView({
                 : mode === 'rx'
                 ? 'Parse Rx Draft'
                 : 'Extract Lab Results'}
+            </button>
+            <button
+              type="button"
+              disabled={cameraStarting}
+              onClick={() => (cameraActive ? capturePhoto() : void startCamera(facingMode))}
+              className={`flex items-center gap-1.5 rounded-full px-4 py-3 text-sm font-bold transition-colors disabled:opacity-50 ${
+                cameraActive
+                  ? 'bg-[#FC4C02] text-white'
+                  : 'border border-[#129A4E]/30 bg-[#ECFDF5] text-[#129A4E] hover:bg-[#DCFCE7]'
+              }`}
+            >
+              <Camera className="h-4 w-4" />
+              {cameraActive ? 'Snap' : cameraStarting ? 'Opening...' : 'Live Cam'}
             </button>
             <button
               type="button"
@@ -292,11 +484,29 @@ export function CameraHubView({
                   ))}
                 </div>
                 <p className="text-[11px] text-[#6B7280]">{mealResult.clinical_disclaimer}</p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShareMeal(mealResult)}
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-[#14181F] px-5 py-2.5 text-xs font-bold text-white hover:opacity-92"
+                  >
+                    <Share2 className="h-3.5 w-3.5 text-[#FC4C02]" /> Share / Download Card
+                  </button>
+                </div>
               </div>
             ) : (
-              <p className="text-sm text-[#6B7280]">
-                Deep literacy for West African &amp; Nigerian meals (jollof, efo riro, beans, swallows, dodo, suya) plus global dishes. Tap &ldquo;Analyze &amp; Log Meal&rdquo; to extract macros and micronutrients.
-              </p>
+              <div className="space-y-4">
+                <p className="text-sm text-[#6B7280]">
+                  Deep literacy for West African &amp; Nigerian meals (jollof, efo riro, beans, swallows, dodo, suya) plus global dishes. Tap &ldquo;Analyze &amp; Log Meal&rdquo; to extract macros and micronutrients.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShareMeal({ ...INITIAL_MEALS[0], image_url: previewUrl })}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-white px-4 py-2 text-xs font-bold text-[#111827] hover:bg-[#F9FAFB]"
+                >
+                  <Share2 className="h-3.5 w-3.5 text-[#FC4C02]" /> Preview Sample Share Card
+                </button>
+              </div>
             ))}
 
           {mode === 'rx' &&
@@ -378,6 +588,15 @@ export function CameraHubView({
           )}
         </section>
       </div>
+
+      {shareMeal && (
+        <ShareMealCardModal
+          open={Boolean(shareMeal)}
+          meal={shareMeal}
+          allMeals={mealResult ? [mealResult, ...INITIAL_MEALS] : INITIAL_MEALS}
+          onClose={() => setShareMeal(null)}
+        />
+      )}
     </div>
   );
 }
