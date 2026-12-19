@@ -1,0 +1,6 @@
+{
+  "name": "Oculus Health",
+  "description": "Personal health operating system uniting wearable telemetry, Strava-class activity tracking, West African and global meal vision, prescription OCR with human verification alarms, maternal-newborn care, and PIN-protected WhatsApp physician triage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

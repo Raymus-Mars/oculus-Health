@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Daylight-first Oculus Health Palette */
+    --bg-canvas: #F7F8FA;
+    --surface-card: #FFFFFF;
+    --border-hairline: #EEF1F5;
+    --ink-primary: #111827;
+    --ink-muted: #6B7280;
+
+    /* Solid Punchy Action Colors */
+    --emerald-vitality: #129A4E;
+    --sunset-tangerine: #FF8A2B;
+    --electric-violet: #7C5CFA;
+    --calm-sky: #29A3F6;
+    --bloom-rose: #EC5B8A;
+    --clinical-coral: #EF4444;
+    --lime-ring: #84CC16;
+    --sky-ring: #38BDF8;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .font-mono-data {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Soft top radial washes */
+.wash-apricot {
+  background: radial-gradient(ellipse 95% 420px at 50% -40px, #FFF2E2 0%, #FFF9F2 42%, #F7F8FA 88%);
+}
+
+.wash-bloom {
+  background: radial-gradient(ellipse 95% 420px at 50% -40px, #FFF0F4 0%, #FFF8FA 44%, #F7F8FA 88%);
+}
+
+.wash-athletic {
+  background: radial-gradient(ellipse 95% 420px at 50% -40px, #ECFDF5 0%, #F5FCF8 44%, #F7F8FA 88%);
+}
+
+/* Tactile Daylight Bento Card */
+.bento-card {
+  background-color: #FFFFFF;
+  border: 1px solid #EEF1F5;
+  box-shadow: 0 6px 24px rgba(17, 24, 39, 0.04);
+}
+
+.bento-card-hover {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bento-card-hover:hover {
+  box-shadow: 0 10px 30px rgba(17, 24, 39, 0.07);
+}
+
+.bento-card-hover:active {
+  transform: scale(0.988);
+}
+
+/* Hide scrollbars cleanly on horizontal carousels */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

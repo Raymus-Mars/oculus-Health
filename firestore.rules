@@ -1,0 +1,425 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.matches('^[a-zA-Z0-9_-]{1,80}$');
+    }
+
+    function isValidUid(uid) {
+      return uid is string && uid.matches('^[a-zA-Z0-9_-]{1,128}$');
+    }
+
+    function isBoundedStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isNonEmptyBoundedStr(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isValidEmail(val) {
+      return val is string
+        && val.size() <= 160
+        && (val == '' || val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'));
+    }
+
+    function isSafeUrl(url) {
+      return url is string
+        && url.size() <= 300
+        && (
+          url == ''
+          || url.matches('^https://.*')
+          || url.matches('^/assets/.*')
+          || url.matches('^/src/.*')
+        );
+    }
+
+    function isBoundedNum(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isStringList(arr, maxItems, maxElemLen) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxElemLen));
+    }
+
+    function hasImmutableBase(userId) {
+      return incoming().ownerId == userId
+        && existing().ownerId == userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validators (Create-time Full Shape)
+    // -------------------------------------------------------------------------
+    function isValidProfileSettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'activeMemberId', 'lifeStage', 'favoriteIds',
+          'displayName', 'sampleSeeded', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'activeMemberId', 'lifeStage', 'favoriteIds',
+          'displayName', 'sampleSeeded', 'createdAt', 'updatedAt'
+        ])
+        && isValidUid(data.ownerId) && data.ownerId == userId
+        && isValidId(data.activeMemberId)
+        && data.lifeStage in ['wellness', 'athletic', 'chronic', 'pregnancy', 'postpartum']
+        && isStringList(data.favoriteIds, 30, 64)
+        && isBoundedStr(data.displayName, 80)
+        && data.sampleSeeded is bool
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPrivateInfo(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'email', 'bloodGroup', 'allergies', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'email', 'bloodGroup', 'allergies', 'createdAt', 'updatedAt'
+        ])
+        && isValidUid(data.ownerId) && data.ownerId == userId
+        && isValidEmail(data.email)
+        && isBoundedStr(data.bloodGroup, 12)
+        && isStringList(data.allergies, 20, 80)
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidMeal(data, userId, mealId) {
+      return data.keys().hasAll([
+          'ownerId', 'mealId', 'profileId', 'capturedAt', 'cuisineContext',
+          'dishName', 'imageUrl', 'portionMultiplier', 'estimatedMassG', 'confidence',
+          'caloriesKcal', 'carbsG', 'proteinG', 'fatG', 'fiberG', 'hydrationMl',
+          'ironMg', 'sodiumMg', 'potassiumMg', 'calciumMg', 'zincMg', 'folateMcg',
+          'vitaminAMcg', 'vitaminCMg', 'vitaminDMcg', 'vitaminB12Mcg',
+          'componentsJson', 'flags', 'swaps', 'clinicalDisclaimer',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'mealId', 'profileId', 'capturedAt', 'cuisineContext',
+          'dishName', 'imageUrl', 'portionMultiplier', 'estimatedMassG', 'confidence',
+          'caloriesKcal', 'carbsG', 'proteinG', 'fatG', 'fiberG', 'hydrationMl',
+          'ironMg', 'sodiumMg', 'potassiumMg', 'calciumMg', 'zincMg', 'folateMcg',
+          'vitaminAMcg', 'vitaminCMg', 'vitaminDMcg', 'vitaminB12Mcg',
+          'componentsJson', 'flags', 'swaps', 'clinicalDisclaimer',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidUid(data.ownerId) && data.ownerId == userId
+        && isValidId(data.mealId) && data.mealId == mealId
+        && isValidId(data.profileId)
+        && isBoundedStr(data.capturedAt, 40)
+        && data.cuisineContext in ['west_african_nigerian', 'global', 'mixed']
+        && isNonEmptyBoundedStr(data.dishName, 140)
+        && isSafeUrl(data.imageUrl)
+        && isBoundedNum(data.portionMultiplier, 0.25, 5)
+        && isBoundedNum(data.estimatedMassG, 0, 5000)
+        && isBoundedNum(data.confidence, 0, 1)
+        && isBoundedNum(data.caloriesKcal, 0, 10000)
+        && isBoundedNum(data.carbsG, 0, 2000)
+        && isBoundedNum(data.proteinG, 0, 1000)
+        && isBoundedNum(data.fatG, 0, 1000)
+        && isBoundedNum(data.fiberG, 0, 500)
+        && isBoundedNum(data.hydrationMl, 0, 5000)
+        && isBoundedNum(data.ironMg, 0, 500)
+        && isBoundedNum(data.sodiumMg, 0, 20000)
+        && isBoundedNum(data.potassiumMg, 0, 20000)
+        && isBoundedNum(data.calciumMg, 0, 10000)
+        && isBoundedNum(data.zincMg, 0, 500)
+        && isBoundedNum(data.folateMcg, 0, 10000)
+        && isBoundedNum(data.vitaminAMcg, 0, 20000)
+        && isBoundedNum(data.vitaminCMg, 0, 10000)
+        && isBoundedNum(data.vitaminDMcg, 0, 1000)
+        && isBoundedNum(data.vitaminB12Mcg, 0, 1000)
+        && isBoundedStr(data.componentsJson, 4000)
+        && isStringList(data.flags, 12, 160)
+        && isStringList(data.swaps, 12, 200)
+        && isBoundedStr(data.clinicalDisclaimer, 400)
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPrescription(data, userId, rxId) {
+      return data.keys().hasAll([
+          'ownerId', 'rxId', 'profileId', 'drugName', 'strengthValue', 'dosageUnit',
+          'route', 'frequencyCode', 'frequencyLabel', 'durationDays',
+          'remainingDoses', 'totalDoses', 'timingRules', 'foodInteractions',
+          'pregnancySafetyCategory', 'pregnancySafetyNote', 'lookalikeWarning',
+          'ocrConfidence', 'humanVerified', 'verifiedAt', 'alarmEngine',
+          'nextDoseTime', 'adherence7dPct', 'lastAction', 'sourceImageUrl',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'rxId', 'profileId', 'drugName', 'strengthValue', 'dosageUnit',
+          'route', 'frequencyCode', 'frequencyLabel', 'durationDays',
+          'remainingDoses', 'totalDoses', 'timingRules', 'foodInteractions',
+          'pregnancySafetyCategory', 'pregnancySafetyNote', 'lookalikeWarning',
+          'ocrConfidence', 'humanVerified', 'verifiedAt', 'alarmEngine',
+          'nextDoseTime', 'adherence7dPct', 'lastAction', 'sourceImageUrl',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidUid(data.ownerId) && data.ownerId == userId
+        && isValidId(data.rxId) && data.rxId == rxId
+        && isValidId(data.profileId)
+        && isNonEmptyBoundedStr(data.drugName, 140)
+        && isNonEmptyBoundedStr(data.strengthValue, 40)
+        && data.dosageUnit in ['mg', 'mcg', 'g', 'mL', 'IU', 'drops']
+        && data.route in ['oral', 'topical', 'inhaled', 'ophthalmic', 'sublingual']
+        && isBoundedStr(data.frequencyCode, 24)
+        && isBoundedStr(data.frequencyLabel, 120)
+        && isBoundedNum(data.durationDays, 1, 365)
+        && isBoundedNum(data.remainingDoses, 0, 1000)
+        && isBoundedNum(data.totalDoses, 1, 1000)
+        && isStringList(data.timingRules, 10, 160)
+        && isStringList(data.foodInteractions, 10, 160)
+        && data.pregnancySafetyCategory in ['compatible', 'caution_consult_ob', 'avoid', 'unknown']
+        && isBoundedStr(data.pregnancySafetyNote, 400)
+        && isBoundedStr(data.lookalikeWarning, 300)
+        && isBoundedNum(data.ocrConfidence, 0, 1)
+        && data.humanVerified is bool
+        && isBoundedStr(data.verifiedAt, 40)
+        && data.alarmEngine in ['android_set_alarm_clock', 'ios_critical_alert', 'web_alarm_preview']
+        && isBoundedStr(data.nextDoseTime, 80)
+        && isBoundedNum(data.adherence7dPct, 0, 100)
+        && data.lastAction in ['none', 'taken', 'snoozed', 'skipped']
+        && isSafeUrl(data.sourceImageUrl)
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPregnancy(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'profileId', 'gestationalWeek', 'gestationalDay', 'trimester',
+          'dueDate', 'fetalSizeComparison', 'milestoneNote', 'kickCountToday',
+          'kickGoal', 'lastKickAt', 'preeclampsiaAlert', 'bpReadingsJson',
+          'contractionsJson', 'targetsJson', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'profileId', 'gestationalWeek', 'gestationalDay', 'trimester',
+          'dueDate', 'fetalSizeComparison', 'milestoneNote', 'kickCountToday',
+          'kickGoal', 'lastKickAt', 'preeclampsiaAlert', 'bpReadingsJson',
+          'contractionsJson', 'targetsJson', 'createdAt', 'updatedAt'
+        ])
+        && isValidUid(data.ownerId) && data.ownerId == userId
+        && isValidId(data.profileId)
+        && isBoundedNum(data.gestationalWeek, 1, 44)
+        && isBoundedNum(data.gestationalDay, 0, 6)
+        && isBoundedNum(data.trimester, 1, 3)
+        && isBoundedStr(data.dueDate, 40)
+        && isBoundedStr(data.fetalSizeComparison, 120)
+        && isBoundedStr(data.milestoneNote, 300)
+        && isBoundedNum(data.kickCountToday, 0, 200)
+        && isBoundedNum(data.kickGoal, 1, 50)
+        && isBoundedStr(data.lastKickAt, 40)
+        && data.preeclampsiaAlert is bool
+        && isBoundedStr(data.bpReadingsJson, 4000)
+        && isBoundedStr(data.contractionsJson, 4000)
+        && isBoundedStr(data.targetsJson, 1500)
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidNewbornEvent(data, userId, eventId) {
+      return data.keys().hasAll([
+          'ownerId', 'eventId', 'babyProfileId', 'babyAgeWeeks', 'eventType',
+          'timestampIso', 'side', 'durationMin', 'volumeMl', 'diaperStatus',
+          'tempC', 'feverEscalationTriggered', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'eventId', 'babyProfileId', 'babyAgeWeeks', 'eventType',
+          'timestampIso', 'side', 'durationMin', 'volumeMl', 'diaperStatus',
+          'tempC', 'feverEscalationTriggered', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidUid(data.ownerId) && data.ownerId == userId
+        && isValidId(data.eventId) && data.eventId == eventId
+        && isValidId(data.babyProfileId)
+        && isBoundedNum(data.babyAgeWeeks, 0, 260)
+        && data.eventType in [
+          'feed_breast', 'feed_formula', 'diaper', 'sleep',
+          'temperature', 'immunization', 'mood_checkin'
+        ]
+        && isBoundedStr(data.timestampIso, 40)
+        && data.side in ['left', 'right', 'both', 'none']
+        && isBoundedNum(data.durationMin, 0, 600)
+        && isBoundedNum(data.volumeMl, 0, 1000)
+        && data.diaperStatus in ['wet', 'dirty', 'mixed', 'dry', 'none']
+        && isBoundedNum(data.tempC, 0, 45)
+        && data.feverEscalationTriggered is bool
+        && isBoundedStr(data.notes, 500)
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidTriageLog(data, userId, logId) {
+      return data.keys().hasAll([
+          'ownerId', 'tokenId', 'expiresAt', 'ttlHours', 'chiefComplaint',
+          'privacyScope', 'revoked', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'tokenId', 'expiresAt', 'ttlHours', 'chiefComplaint',
+          'privacyScope', 'revoked', 'createdAt', 'updatedAt'
+        ])
+        && isValidUid(data.ownerId) && data.ownerId == userId
+        && isValidId(data.tokenId) && data.tokenId == logId
+        && isBoundedStr(data.expiresAt, 40)
+        && data.ttlHours in [24, 48, 72]
+        && isBoundedStr(data.chiefComplaint, 300)
+        && data.privacyScope == 'medical_vault_only'
+        && data.revoked is bool
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    // -------------------------------------------------------------------------
+    // User-Isolated Domain Paths
+    // -------------------------------------------------------------------------
+    match /users/{userId}/profile/settings {
+      allow get: if isVerifiedOwner(userId);
+      allow create: if isVerifiedOwner(userId) && isValidProfileSettings(incoming(), userId);
+      allow update: if isVerifiedOwner(userId)
+        && hasImmutableBase(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'activeMemberId', 'lifeStage', 'favoriteIds', 'displayName',
+          'sampleSeeded', 'updatedAt'
+        ])
+        && isValidId(incoming().activeMemberId)
+        && incoming().lifeStage in ['wellness', 'athletic', 'chronic', 'pregnancy', 'postpartum']
+        && isStringList(incoming().favoriteIds, 30, 64)
+        && isBoundedStr(incoming().displayName, 80)
+        && incoming().sampleSeeded is bool;
+      allow delete: if isVerifiedOwner(userId);
+    }
+
+    match /users/{userId}/private/info {
+      allow get: if isVerifiedOwner(userId);
+      allow create: if isVerifiedOwner(userId) && isValidPrivateInfo(incoming(), userId);
+      allow update: if isVerifiedOwner(userId)
+        && hasImmutableBase(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'bloodGroup', 'allergies', 'updatedAt'
+        ])
+        && isValidEmail(incoming().email)
+        && isBoundedStr(incoming().bloodGroup, 12)
+        && isStringList(incoming().allergies, 20, 80);
+      allow delete: if isVerifiedOwner(userId);
+    }
+
+    match /users/{userId}/meals/{mealId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(mealId);
+      allow list: if isVerifiedOwner(userId);
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(mealId)
+        && isValidMeal(incoming(), userId, mealId);
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(mealId)
+        && hasImmutableBase(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'portionMultiplier', 'updatedAt'
+        ])
+        && isBoundedNum(incoming().portionMultiplier, 0.25, 5);
+      allow delete: if isVerifiedOwner(userId) && isValidId(mealId);
+    }
+
+    match /users/{userId}/prescriptions/{rxId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(rxId);
+      allow list: if isVerifiedOwner(userId);
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(rxId)
+        && isValidPrescription(incoming(), userId, rxId);
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(rxId)
+        && hasImmutableBase(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'humanVerified', 'verifiedAt', 'nextDoseTime',
+          'lastAction', 'remainingDoses', 'adherence7dPct', 'updatedAt'
+        ])
+        && incoming().humanVerified is bool
+        && isBoundedStr(incoming().verifiedAt, 40)
+        && isBoundedStr(incoming().nextDoseTime, 80)
+        && incoming().lastAction in ['none', 'taken', 'snoozed', 'skipped']
+        && isBoundedNum(incoming().remainingDoses, 0, 1000)
+        && isBoundedNum(incoming().adherence7dPct, 0, 100);
+      allow delete: if isVerifiedOwner(userId) && isValidId(rxId);
+    }
+
+    match /users/{userId}/pregnancy/state {
+      allow get: if isVerifiedOwner(userId);
+      allow create: if isVerifiedOwner(userId) && isValidPregnancy(incoming(), userId);
+      allow update: if isVerifiedOwner(userId)
+        && hasImmutableBase(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'kickCountToday', 'lastKickAt', 'preeclampsiaAlert',
+          'bpReadingsJson', 'contractionsJson', 'targetsJson', 'updatedAt'
+        ])
+        && isBoundedNum(incoming().kickCountToday, 0, 200)
+        && isBoundedStr(incoming().lastKickAt, 40)
+        && incoming().preeclampsiaAlert is bool
+        && isBoundedStr(incoming().bpReadingsJson, 4000)
+        && isBoundedStr(incoming().contractionsJson, 4000)
+        && isBoundedStr(incoming().targetsJson, 1500);
+      allow delete: if isVerifiedOwner(userId);
+    }
+
+    match /users/{userId}/newbornEvents/{eventId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(eventId);
+      allow list: if isVerifiedOwner(userId);
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(eventId)
+        && isValidNewbornEvent(incoming(), userId, eventId);
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(eventId)
+        && hasImmutableBase(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'notes', 'tempC', 'feverEscalationTriggered', 'updatedAt'
+        ])
+        && isBoundedStr(incoming().notes, 500)
+        && isBoundedNum(incoming().tempC, 0, 45)
+        && incoming().feverEscalationTriggered is bool;
+      allow delete: if isVerifiedOwner(userId) && isValidId(eventId);
+    }
+
+    match /users/{userId}/triageLogs/{logId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(logId);
+      allow list: if isVerifiedOwner(userId);
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(logId)
+        && isValidTriageLog(incoming(), userId, logId);
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(logId)
+        && hasImmutableBase(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'updatedAt'])
+        && incoming().revoked is bool;
+      allow delete: if isVerifiedOwner(userId) && isValidId(logId);
+    }
+  }
+}
